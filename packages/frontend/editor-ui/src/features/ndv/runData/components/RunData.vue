@@ -183,6 +183,7 @@ defineSlots<{
 	'node-not-run': {};
 	'no-output-data': {};
 	'recovered-artificial-output-data': {};
+	'data-redacted': {};
 }>();
 
 const emit = defineEmits<{
@@ -390,8 +391,17 @@ const workflowRunErrorAsNodeError = computed(() => {
 	return selfTaskData?.error as NodeError;
 });
 
+const hasRedactedError = computed(() => {
+	if (!node.value) return false;
+	const selfTaskData = workflowRunData.value?.[node.value.name]?.[props.runIndex];
+	return !!selfTaskData?.redactedError;
+});
+
 const hasRunError = computed(
-	() => node.value && !isPaneTypeInput.value && !!workflowRunErrorAsNodeError.value,
+	() =>
+		node.value &&
+		!isPaneTypeInput.value &&
+		(!!workflowRunErrorAsNodeError.value || hasRedactedError.value),
 );
 
 const executionHints = computed(() => {
@@ -423,6 +433,10 @@ const dataCount = computed(() =>
 
 const isTrimmedManualExecutionDataItem = computed(() =>
 	workflowRunData.value ? hasTrimmedRunData(workflowRunData.value) : false,
+);
+
+const isExecutionRedacted = computed(
+	() => workflowExecution.value?.redactionInfo?.isRedacted === true && !pinnedData.hasData.value,
 );
 
 const unfilteredDataCount = computed(() =>
@@ -600,6 +614,7 @@ const showPinButton = computed(
 		!props.disablePin &&
 		!hasNoData.value &&
 		!editMode.value.enabled &&
+		!isExecutionRedacted.value &&
 		(hasBinaryData.value ? isPaneTypeOutput.value : canPinData.value),
 );
 
@@ -1527,7 +1542,13 @@ defineExpose({ enterEditMode });
 				<N8nIconButton
 					variant="subtle"
 					size="small"
-					v-if="!props.disableEdit && canPinData && !isReadOnlyRoute && !readOnlyEnv"
+					v-if="
+						!props.disableEdit &&
+						canPinData &&
+						!isReadOnlyRoute &&
+						!readOnlyEnv &&
+						!isExecutionRedacted
+					"
 					v-show="!editMode.enabled"
 					:title="i18n.baseText('runData.editOutput')"
 					:circle="false"
@@ -1792,6 +1813,95 @@ defineExpose({ enterEditMode });
 					:compact="compact"
 					show-details
 				/>
+				<NDVEmptyState
+					v-else-if="hasRedactedError"
+					:class="$style.center"
+					icon="triangle-alert"
+					:title="i18n.baseText('ndv.redacted.error.title')"
+					data-test-id="ndv-redacted-error"
+				>
+					{{ i18n.baseText('ndv.redacted.error.description') }}
+				</NDVEmptyState>
+			</div>
+
+			<div v-else-if="hasNodeRun && isExecutionRedacted" :class="$style.redactedContainer">
+				<div :class="$style.redactedFakeData">
+					<table :class="$style.redactedTable">
+						<thead>
+							<tr>
+								<th>id</th>
+								<th>name</th>
+								<th>email</th>
+								<th>status</th>
+								<th>created_at</th>
+							</tr>
+						</thead>
+						<tbody>
+							<tr v-for="row in 8" :key="row">
+								<td>{{ 1000 + row * 7 }}</td>
+								<td>
+									{{
+										[
+											'John Smith',
+											'Jane Doe',
+											'Alex Johnson',
+											'Maria Garcia',
+											'Chris Lee',
+											'Pat Taylor',
+											'Sam Wilson',
+											'Robin Brown',
+										][row - 1]
+									}}
+								</td>
+								<td>
+									{{
+										[
+											'john@example',
+											'jane@company',
+											'alex@mail',
+											'maria@org',
+											'chris@test',
+											'pat@demo',
+											'sam@site',
+											'robin@web',
+										][row - 1]
+									}}.com
+								</td>
+								<td>
+									{{
+										[
+											'active',
+											'pending',
+											'active',
+											'inactive',
+											'active',
+											'pending',
+											'active',
+											'inactive',
+										][row - 1]
+									}}
+								</td>
+								<td>
+									{{
+										[
+											'2024-01-15',
+											'2024-02-20',
+											'2024-03-10',
+											'2024-04-05',
+											'2024-05-18',
+											'2024-06-22',
+											'2024-07-30',
+											'2024-08-12',
+										][row - 1]
+									}}
+								</td>
+							</tr>
+						</tbody>
+					</table>
+				</div>
+				<div :class="$style.redactedOverlay">
+					<slot name="data-redacted"></slot>
+				</div>
 			</div>
 
 			<div v-else-if="shouldShowNoDataInBranch" :class="$style.center">
@@ -2351,5 +2461,62 @@ defineExpose({ enterEditMode });
 	padding: 0 1px;
 	font-weight: var(--font-weight--regular);
 	font-style: normal;
+}
+
+.redactedContainer {
+	position: relative;
+	height: 100%;
+	overflow: hidden;
+}
+
+.redactedFakeData {
+	padding: var(--spacing--sm);
+	opacity: 0.6;
+	pointer-events: none;
+	user-select: none;
+}
+
+.redactedTable {
+	width: 100%;
+	border-collapse: collapse;
+	font-size: var(--font-size--2xs);
+	color: var(--color--text--tint-2);
+
+	th,
+	td {
+		padding: var(--spacing--3xs) var(--spacing--xs);
+		text-align: left;
+		border-bottom: 1px solid var(--color--foreground);
+	}
+
+	th {
+		font-weight: var(--font-weight--bold);
+		color: var(--color--text--tint-1);
+	}
+}
+
+.redactedOverlay {
+	position: absolute;
+	top: 0;
+	left: 0;
+	width: 100%;
+	height: 100%;
+	display: flex;
+	justify-content: center;
+	align-items: center;
+	z-index: 1;
+	backdrop-filter: blur(10px);
+
+	&::before {
+		content: '';
+		position: absolute;
+		top: 0;
+		left: 0;
+		width: 100%;
+		height: 100%;
+		background: var(--color--foreground--tint-2);
+		opacity: 0.5;
+		z-index: -1;
+	}
 }
 </style>
